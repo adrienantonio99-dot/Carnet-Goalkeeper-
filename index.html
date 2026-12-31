@@ -472,6 +472,22 @@
   .opp-sug .chip-btn small { font-weight: 500; color: var(--muted); margin-left: 6px; }
   .opp-sug .hint2 { width: 100%; font-size: 0.82rem; color: var(--muted); }
 
+  /* Effacer l'historique */
+  .histbar { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row.selectable { grid-template-columns: 30px 1fr auto; cursor: pointer; }
+  .row.selectable .pickbox { grid-row: 1 / span 4; align-self: start; margin-top: 4px; width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--muted); }
+  .row.picked { background: rgba(232, 104, 58, 0.12); }
+  .row.selectable .tools { display: none; }
+  body.selmode { padding-bottom: calc(200px + env(safe-area-inset-bottom, 0px)); }
+  .row.picked .pickbox { background: var(--goal); border-color: var(--goal); box-shadow: inset 0 0 0 3px var(--surface); }
+  .row.selectable .detail, .row.selectable .focus, .row.selectable .tools { grid-column: 2 / -1; }
+  .selbar { position: fixed; left: 0; right: 0; bottom: calc(66px + env(safe-area-inset-bottom, 0px)); z-index: 41; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px)); background: var(--surface2); border-top: 1px solid var(--line); }
+  .selbar span { flex: 1 1 120px; font-weight: 600; }
+  .selbar .btn.del { background: var(--goal); border-color: var(--goal); color: #1a0c06; }
+  .undo { position: fixed; left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 42; display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 14px; border-radius: 12px; background: var(--fg); color: var(--bg); font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+  .undo .mini { background: transparent; border-color: var(--bg); color: var(--bg); }
+  .delrow { display: flex; flex-direction: column; gap: 8px; }
+
   /* Éléments repliés */
   [hidden] { display: none !important; }
 </style>
@@ -821,6 +837,12 @@
 
   <section class="history" id="secHistorique" aria-labelledby="histTitle">
     <div class="entry-head"><h2 id="histTitle">Historique</h2></div>
+    <div class="histbar" id="histBar">
+      <button type="button" class="mini" id="btnSelMode" aria-pressed="false">Sélectionner des matchs</button>
+      <button type="button" class="mini danger" id="btnClearAll">Effacer l'historique…</button>
+    </div>
+    <div class="importpanel" id="delPanel" hidden></div>
+    <div class="undo" id="undoBar" role="status" hidden><span id="undoTxt"></span><button type="button" class="mini" id="undoBtn">Annuler</button></div>
     <ul class="list" id="list"></ul>
     <div class="exportbar" id="importBar">
       <label class="btn" id="btnImport" for="fileImport" role="button" tabindex="0">Importer un CSV</label>
@@ -1029,6 +1051,10 @@
       if (!Array.isArray(years)) years = [];
       try { goalMap = JSON.parse(localStorage.getItem(LS_GOALS) || "{}"); } catch (e) { goalMap = {}; }
       if (!goalMap || typeof goalMap !== "object") goalMap = {};
+      /* Répare d'anciens identifiants en double (matchs importés dans la même milliseconde) */
+      var seenIds = {}, fixed = false;
+      items.forEach(function (m) { if (!m.id || seenIds[m.id]) { m.id = "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); fixed = true; } seenIds[m.id] = true; });
+      if (fixed) { try { localStorage.setItem(LS_KEY, JSON.stringify(items)); } catch (e) {} }
     }
     function writeItems() { try { localStorage.setItem(LS_KEY, JSON.stringify(items)); } catch (e) {} }
     function writeYears() { try { localStorage.setItem(LS_SEASONS, JSON.stringify(years)); } catch (e) {} }
@@ -1039,7 +1065,7 @@
       subscribe: function (fn) { cb = fn; readAll(); emit(); },
       subscribeSeasons: function (fn) { cbSeasons = fn; readAll(); fn(years.slice()); },
       subscribeGoals: function (fn) { cbGoals = fn; readAll(); fn(Object.assign({}, goalMap)); },
-      add: function (data) { items.push(Object.assign({ id: "m" + Date.now().toString(36) }, data)); writeItems(); emit(); return Promise.resolve(); },
+      add: function (data) { items.push(Object.assign({}, data, { id: "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) })); writeItems(); emit(); return Promise.resolve(); },
       update: function (id, data) {
         items = items.map(function (m) { return m.id === id ? Object.assign({}, m, data, { id: id }) : m; });
         writeItems(); emit(); return Promise.resolve();
@@ -1622,7 +1648,8 @@
       if (m.shotsFaced.length) { var xt = xsTot(m.shotsFaced); bits.push("xGOT subi " + fmt2(xt.xgot) + " · buts évités " + sgn2(xt.ga)); }
       if (sel.season === "all") bits.push("saison " + seasonLabel(m.season));
       var armed = armedId === m.id;
-      return '<li class="row">' +
+      return '<li class="row' + (selMode ? " selectable" + (picked[m.id] ? " picked" : "") : "") + '"' + (selMode ? ' data-pick="' + esc(m.id) + '"' : "") + '>' +
+        (selMode ? '<span class="pickbox" aria-hidden="true"></span>' : "") +
         '<div class="who"><div class="tags">' + tags + '</div><div class="opp">' + opp + '</div><div class="when">' + esc(longDate(m.date)) + '</div></div>' +
         '<div class="score"><div class="num' + (p != null && p < 60 ? " low" : "") + '">' + (p == null ? "–" : fmt(p, 1) + " %") + '</div></div>' +
         '<div class="detail">' + esc(bits.join(" · ")) + '</div>' +
@@ -1644,6 +1671,7 @@
     $("exportBar").hidden = !matches.length;
     if (matches.length) expInfo();
     $("importBar").hidden = readOnly;
+    $("histBar").hidden = readOnly || !matches.length;
     $("btnRestore").hidden = readOnly;
     $("btnTemplate").hidden = !downloads;
     var goForm = document.querySelector('[data-go="formSection"]');
@@ -3944,6 +3972,10 @@
     });
   });
   $("list").addEventListener("click", function (e) {
+    if (selMode) {
+      var r = e.target.closest("[data-pick]");
+      if (r && !e.target.closest("button")) { var id = r.getAttribute("data-pick"); if (picked[id]) delete picked[id]; else picked[id] = true; renderList(filtered()); selBarRender(); return; }
+    }
     var t = e.target.closest("button");
     if (!t) return;
     if (t.hasAttribute("data-edit")) startEdit(t.getAttribute("data-edit"));
@@ -4052,6 +4084,101 @@
     $("oppSug").hidden = true;
   });
 
+  /* ---------- Effacer l'historique : sélection, tout effacer, annuler ---------- */
+  var selMode = false, picked = {}, delScope = "sel", undoData = null, undoTimer = null, deleting = false;
+  (function () {
+    var bar = document.createElement("div");
+    bar.className = "selbar"; bar.id = "selBar"; bar.hidden = true;
+    bar.innerHTML = '<span id="selCount"></span><button type="button" class="mini" id="selAll">Tout sélectionner</button><button type="button" class="mini" id="selCancel">Terminer</button><button type="button" class="btn del" id="selDel">Supprimer</button>';
+    document.body.appendChild(bar);
+  })();
+  function pickedIds() { return Object.keys(picked).filter(function (id) { return matches.some(function (m) { return m.id === id; }); }); }
+  function selBarRender() {
+    var n = pickedIds().length;
+    $("selBar").hidden = !selMode || curTab !== "matchs";
+    document.body.classList.toggle("selmode", !$("selBar").hidden);
+    $("selCount").textContent = n ? pl(n, "match sélectionné", "matchs sélectionnés") : "Touche les matchs à supprimer";
+    $("selDel").disabled = !n;
+    $("selDel").textContent = n ? "Supprimer (" + n + ")" : "Supprimer";
+    $("btnSelMode").setAttribute("aria-pressed", String(selMode));
+    $("btnSelMode").textContent = selMode ? "Terminer la sélection" : "Sélectionner des matchs";
+  }
+  function setSelMode(on) { selMode = on; if (!on) picked = {}; renderList(filtered()); selBarRender(); }
+  function showUndo(txt, data) {
+    undoData = data;
+    $("undoTxt").textContent = txt;
+    $("undoBar").hidden = false;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(function () { $("undoBar").hidden = true; undoData = null; }, 10000);
+  }
+  function delMatches(ids) {
+    if (!store || readOnly || deleting || !ids.length) return;
+    deleting = true;
+    var keep = matches.filter(function (m) { return ids.indexOf(m.id) >= 0; }).map(function (m) { var c = JSON.parse(JSON.stringify(m)); delete c.id; return c; });
+    var list = ids.slice(), done = 0;
+    if (editingId && ids.indexOf(editingId) >= 0) resetForm(true);
+    function next() { if (!list.length) return Promise.resolve(); return Promise.resolve(store.remove(list.shift())).then(function () { done++; return next(); }); }
+    next().then(function () {
+      picked = {}; selMode = false; $("delPanel").hidden = true;
+      selBarRender();
+      showUndo(pl(done, "match supprimé", "matchs supprimés"), keep);
+    }).catch(function () {
+      $("delPanel").hidden = false;
+      $("delPanel").innerHTML = '<p class="msg err" style="margin:0">La suppression s\'est arrêtée : ' + pl(done, "match supprimé", "matchs supprimés") + ' sur ' + ids.length + '. Réessaie dans un instant.</p>';
+    }).then(function () { deleting = false; });
+  }
+  function delPanelRender(armed) {
+    var sel = filtered(), all = matches, list = delScope === "all" ? all : sel;
+    var p = $("delPanel");
+    p.innerHTML = '<div><strong>Effacer l\'historique</strong><div class="sub">Les matchs supprimés disparaissent du carnet, avec leurs frappes et leurs fiches de but. Tu as 10 secondes pour annuler.</div></div>' +
+      '<div class="chips" role="group" aria-label="Matchs à effacer">' +
+      '<button type="button" class="chip-btn" data-dels="sel" aria-pressed="' + (delScope === "sel") + '">Saison et compétition choisies (' + sel.length + ')</button>' +
+      '<button type="button" class="chip-btn" data-dels="all" aria-pressed="' + (delScope === "all") + '">Tout l\'historique (' + all.length + ')</button></div>' +
+      '<p class="ga-sub" style="margin:0">Conseil : fais d\'abord une sauvegarde complète, pour pouvoir tout récupérer plus tard.</p>' +
+      '<div class="actions" style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn" data-delact="backup">Sauvegarder d\'abord</button>' +
+      '<button type="button" class="btn' + (armed ? '" style="background:var(--goal);border-color:var(--goal);color:#1a0c06' : "") + '" data-delact="go"' + (list.length ? "" : " disabled") + '>' + (armed ? "Confirmer : supprimer " + pl(list.length, "match", "matchs") : "Supprimer " + pl(list.length, "match", "matchs")) + '</button>' +
+      '<button type="button" class="btn" data-delact="cancel">Annuler</button></div>';
+    p.hidden = false;
+    p.setAttribute("data-armed", armed ? "1" : "");
+  }
+  $("btnSelMode").addEventListener("click", function () { $("delPanel").hidden = true; setSelMode(!selMode); });
+  $("btnClearAll").addEventListener("click", function () { if (selMode) setSelMode(false); delScope = "sel"; delPanelRender(false); $("delPanel").scrollIntoView({ block: "nearest" }); });
+  $("delPanel").addEventListener("click", function (e) {
+    var sc = e.target.closest("[data-dels]"), a = e.target.closest("[data-delact]");
+    if (sc) { delScope = sc.getAttribute("data-dels"); delPanelRender(false); return; }
+    if (!a) return;
+    var act = a.getAttribute("data-delact");
+    if (act === "cancel") { $("delPanel").hidden = true; return; }
+    if (act === "backup") { onBackup(); return; }
+    if (act === "go") {
+      if ($("delPanel").getAttribute("data-armed") !== "1") { delPanelRender(true); return; }
+      var list = delScope === "all" ? matches : filtered();
+      delMatches(list.map(function (m) { return m.id; }));
+    }
+  });
+  $("selBar").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    if (b.id === "selCancel") setSelMode(false);
+    else if (b.id === "selAll") {
+      var vis = filtered(), allOn = vis.every(function (m) { return picked[m.id]; });
+      vis.forEach(function (m) { if (allOn) delete picked[m.id]; else picked[m.id] = true; });
+      renderList(filtered()); selBarRender();
+    } else if (b.id === "selDel") {
+      if (b.getAttribute("data-armed") !== "1") { b.setAttribute("data-armed", "1"); b.textContent = "Confirmer (" + pickedIds().length + ")"; setTimeout(function () { b.removeAttribute("data-armed"); selBarRender(); }, 4000); return; }
+      b.removeAttribute("data-armed");
+      delMatches(pickedIds());
+    }
+  });
+  $("undoBtn").addEventListener("click", function () {
+    if (!undoData || !store) return;
+    var list = undoData.slice(), n = list.length;
+    undoData = null; clearTimeout(undoTimer);
+    $("undoTxt").textContent = "Restauration…";
+    function next() { if (!list.length) return Promise.resolve(); return Promise.resolve(store.add(list.shift())).then(next); }
+    next().then(function () { $("undoTxt").textContent = pl(n, "match restauré", "matchs restaurés"); setTimeout(function () { $("undoBar").hidden = true; }, 2500); })
+      .catch(function () { $("undoTxt").textContent = "La restauration a échoué : utilise ta sauvegarde complète."; });
+  });
+
   /* ---------- Onglets (Bilan, Arrêts, Saisie, Matchs, Adversaires) ---------- */
   (function buildArrets() {
     var sec = document.createElement("section");
@@ -4100,6 +4227,7 @@
       if (a.getAttribute("data-tabl") === t) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
     renderTab(t);
+    if (typeof selBarRender === "function") selBarRender();
     if (changed && !keepScroll) window.scrollTo(0, 0);
   }
   function goTab(t) {
