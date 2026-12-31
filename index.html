@@ -1920,27 +1920,48 @@
     return s;
   }
   function buildCsv(list) {
-    var head = ["Saison", "Date", "Compétition", "Adversaire", "Lieu", "Frappes cadrées", "Buts encaissés", "Arrêts", "% arrêt", "Minutes", "Penaltys subis", "Penaltys arrêtés", "Score équipe", "Score adverse", "Résultat", "Note perso", "Note auto /10", "Points à travailler", "Types de buts encaissés", "xG subi", "xGOT subi", "Buts évités", "% arrêts attendu"];
+    var head = ["Saison", "Date", "Compétition", "Adversaire", "Lieu", "Frappes cadrées", "Buts encaissés", "Arrêts", "% arrêt", "Minutes", "Penaltys subis", "Penaltys arrêtés", "Score équipe", "Score adverse", "Résultat", "Note perso", "Note auto /10", "Points à travailler", "Types de buts encaissés", "xG subi", "xGOT subi", "Buts évités", "% arrêts attendu", "Arrêts : zones dans le but", "Buts : zones dans le but"];
     var rows = (list || matches).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).map(function (m) {
       var p = pct(saves(m), m.shots);
       var r = resultOf(m);
       return [seasonLabel(m.season), m.date, compLabel(m.comp), m.opponent, m.venue ? VENUES[m.venue] : "", m.shots, m.conceded, saves(m),
               p == null ? "" : fmt(p, 1), m.minutes == null ? "" : m.minutes, m.penFaced, m.penSaved,
-              m.scoreFor == null ? "" : m.scoreFor, m.scoreAgainst == null ? "" : m.scoreAgainst, r ? RES_TXT[r] : "", m.rating == null ? "" : m.rating, fmt(autoRating(m), 1), m.focus, m.goalTypes.map(function (g) { return GT_LABEL[g]; }).join(" + ")].concat(m.shotsFaced && m.shotsFaced.length ? (function (t) { var e = expSv([m]).exp; return [fmt2(t.xg), fmt2(t.xgot), fmt2(t.ga), e == null ? "" : fmt(e, 1)]; })(xsTot(m.shotsFaced)) : ["", "", "", ""]);
+              m.scoreFor == null ? "" : m.scoreFor, m.scoreAgainst == null ? "" : m.scoreAgainst, r ? RES_TXT[r] : "", m.rating == null ? "" : m.rating, fmt(autoRating(m), 1), m.focus, m.goalTypes.map(function (g) { return GT_LABEL[g]; }).join(" + ")].concat(m.shotsFaced && m.shotsFaced.length ? (function (t) { var e = expSv([m]).exp; return [fmt2(t.xg), fmt2(t.xgot), fmt2(t.ga), e == null ? "" : fmt(e, 1), zonesTxt(m, "saved"), zonesTxt(m, "goal")]; })(xsTot(m.shotsFaced)) : ["", "", "", "", "", ""]);
     });
     return "﻿" + [head].concat(rows).map(function (r) { return r.map(csvCell).join(";"); }).join("\r\n");
+  }
+  /* Zone de la cage en clair (vue de face, comme dans le carnet) */
+  function zoneName(g) {
+    var id = g ? xsZoneOf(g) : "";
+    if (!id) return "";
+    for (var i = 0; i < ZONES_FACE.length; i++) if (ZONES_FACE[i].id === id) return ZONES_FACE[i].label;
+    return "";
+  }
+  /* Résumé par match : « Bas · centre ×2, Haut · ta droite » pour les arrêts ou les buts */
+  function zonesTxt(m, out) {
+    var c = {}, order = [], none = 0;
+    (m.shotsFaced || []).forEach(function (sh) {
+      if (sh.out !== out) return;
+      var z = zoneName(sh.g);
+      if (!z) { none++; return; }
+      if (!c[z]) { c[z] = 0; order.push(z); }
+      c[z]++;
+    });
+    var parts = order.map(function (z) { return z + (c[z] > 1 ? " ×" + c[z] : ""); });
+    if (none) parts.push((none > 1 ? none + " sans" : "1 sans") + " placement");
+    return parts.join(", ");
   }
   /* Une ligne par frappe subie, avec tout ce qui a été saisi et son xG / xGOT */
   function buildShotsCsv(list) {
     var head = ["Date", "Adversaire", "Compétition", "N° frappe", "Issue", "Situation", "Surface", "Dernière passe", "Défenseurs", "Face-à-face",
-      "Distance (m)", "Position latérale (m)", "Distance à la ligne (m)", "Cage : latéral (m)", "Cage : hauteur (m)", "Puissance", "Déviée", "Masquée", "Rebond devant toi",
+      "Distance (m)", "Position latérale (m)", "Distance à la ligne (m)", "Zone dans le but", "Cage : latéral (m)", "Cage : hauteur (m)", "Puissance", "Déviée", "Masquée", "Rebond devant toi",
       "Ta position", "Ton placement : latéral (m)", "Ton placement : avancée (m)", "Écart à la bissectrice (m)", "Ballon après l'arrêt", "Geste", "xG", "xGOT"];
     var rows = [];
     (list || matches).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (m) {
       (m.shotsFaced || []).forEach(function (sh, i) {
         var k = xsKeeper(sh, sh.g), yn = function (b) { return b ? "oui" : ""; }, lab = function (key, v) { return v && v !== "?" ? xsLabel(key, v) : ""; };
         rows.push([m.date, m.opponent, compLabel(m.comp), i + 1, xsLabel("out", sh.out), xsLabel("sit", sh.sit), lab("body", sh.body), lab("ast", sh.ast), sh.def == null ? "" : sh.def, yn(sh.ovo),
-          fmt(xsGeo(sh).d, 1), fmt(sh.px - 34, 1), fmt(sh.py, 1), sh.g ? fmt(sh.g.x, 2) : "", sh.g ? fmt(sh.g.y, 2) : "", lab("pow", sh.pow), yn(sh.defl), yn(sh.screen), yn(sh.reb),
+          fmt(xsGeo(sh).d, 1), fmt(sh.px - 34, 1), fmt(sh.py, 1), (sh.out === "goal" || sh.out === "saved") ? (zoneName(sh.g) || "non placé") : "à côté / contré", sh.g ? fmt(sh.g.x, 2) : "", sh.g ? fmt(sh.g.y, 2) : "", lab("pow", sh.pow), yn(sh.defl), yn(sh.screen), yn(sh.reb),
           lab("gkpos", sh.gkpos), sh.kx == null ? "" : fmt(sh.kx, 1), sh.kd == null ? "" : fmt(sh.kd, 1), k ? fmt(Math.abs(k.dev), 1) : "",
           sh.out === "saved" ? lab("save", sh.save) : "", sh.out === "saved" ? lab("move", sh.move) : "", fmt2(xsXg(sh)), fmt2(xsXgot(sh))]);
       });
