@@ -20,6 +20,7 @@ Chaque appli tient dans un seul fichier HTML, sans installation ni serveur.
 - **Arrêts** : carte des tirs cadrés (vue cage ou terrain), détail de chaque tir avec trajectoire, filtres, % d'arrêts par zone de la cage, analyse des buts encaissés.
 - **Stats de gardien** : buts évités, % d'arrêts attendu et écart au % attendu, écart moyen au placement idéal (bissectrice), ballons captés, repoussés dans l'axe…
 - **Par adversaire**, **historique**, **résumé à copier pour le coach**, **import CSV**, **sauvegarde complète** (fichier JSON) et restauration.
+- **Export CSV** (Excel, Google Sheets, Numbers) : une ligne par match ou une ligne par frappe subie, pour la sélection ou tous les matchs ; téléchargement, partage depuis le téléphone ou copie du texte.
 
 ## Le modèle xG / xGOT
 

@@ -829,9 +829,22 @@
       <p class="msg" id="importMsg" role="status"></p>
     </div>
     <div class="importpanel" id="importPanel" hidden></div>
-    <div class="exportbar" id="exportBar" hidden>
-      <button type="button" class="btn" id="btnExport">Exporter en CSV</button>
-      <p class="msg" id="exportMsg" role="status"></p>
+    <div class="importpanel" id="exportBar" hidden>
+      <div><strong>Exporter mes matchs</strong><div class="sub">Un fichier CSV à ouvrir dans Excel, Google Sheets ou Numbers.</div></div>
+      <div class="field"><span class="lbl">Contenu</span><div class="chips" id="expWhat" role="group" aria-label="Contenu de l'export">
+        <button type="button" class="chip-btn" data-expw="matches" aria-pressed="true">Une ligne par match</button>
+        <button type="button" class="chip-btn" data-expw="shots" aria-pressed="false">Une ligne par frappe subie</button></div></div>
+      <div class="field"><span class="lbl">Matchs</span><div class="chips" id="expScope" role="group" aria-label="Matchs à exporter">
+        <button type="button" class="chip-btn" data-exps="sel" aria-pressed="true">Saison et compétition choisies</button>
+        <button type="button" class="chip-btn" data-exps="all" aria-pressed="false">Tous les matchs</button></div></div>
+      <p class="ga-sub" id="expInfo" style="margin:0"></p>
+      <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn primary" id="btnExport" style="flex:1 1 160px">Exporter</button>
+        <button type="button" class="btn" id="btnExpShare" hidden>Partager</button>
+        <button type="button" class="btn" id="btnExpCopy">Copier le texte</button>
+      </div>
+      <p class="msg" id="exportMsg" role="status" style="margin:0"></p>
+      <textarea id="expTxt" readonly rows="6" hidden style="width:100%;font:13px/1.4 ui-monospace,monospace;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px"></textarea>
     </div>
     <div class="importpanel" id="backupBox">
       <div><strong>Sauvegarde complète</strong><div class="sub" id="bkLast"></div></div>
@@ -1628,7 +1641,8 @@
     /* Seul l'onglet ouvert est recalculé ; les autres le seront quand tu les ouvriras */
     tabDirty = { bilan: true, arrets: true, matchs: true, adversaires: true };
     renderTab(typeof curTab === "string" ? curTab : "bilan");
-    $("exportBar").hidden = !(downloads && matches.length);
+    $("exportBar").hidden = !matches.length;
+    if (matches.length) expInfo();
     $("importBar").hidden = readOnly;
     $("btnRestore").hidden = readOnly;
     $("btnTemplate").hidden = !downloads;
@@ -1906,27 +1920,89 @@
     return s;
   }
   function buildCsv(list) {
-    var head = ["Saison", "Date", "Compétition", "Adversaire", "Lieu", "Frappes cadrées", "Buts encaissés", "Arrêts", "% arrêt", "Minutes", "Penaltys subis", "Penaltys arrêtés", "Score équipe", "Score adverse", "Résultat", "Note perso", "Note auto /10", "Points à travailler", "Types de buts encaissés", "xG subi", "xGOT subi", "Buts évités"];
+    var head = ["Saison", "Date", "Compétition", "Adversaire", "Lieu", "Frappes cadrées", "Buts encaissés", "Arrêts", "% arrêt", "Minutes", "Penaltys subis", "Penaltys arrêtés", "Score équipe", "Score adverse", "Résultat", "Note perso", "Note auto /10", "Points à travailler", "Types de buts encaissés", "xG subi", "xGOT subi", "Buts évités", "% arrêts attendu"];
     var rows = (list || matches).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).map(function (m) {
       var p = pct(saves(m), m.shots);
       var r = resultOf(m);
       return [seasonLabel(m.season), m.date, compLabel(m.comp), m.opponent, m.venue ? VENUES[m.venue] : "", m.shots, m.conceded, saves(m),
               p == null ? "" : fmt(p, 1), m.minutes == null ? "" : m.minutes, m.penFaced, m.penSaved,
-              m.scoreFor == null ? "" : m.scoreFor, m.scoreAgainst == null ? "" : m.scoreAgainst, r ? RES_TXT[r] : "", m.rating == null ? "" : m.rating, fmt(autoRating(m), 1), m.focus, m.goalTypes.map(function (g) { return GT_LABEL[g]; }).join(" + ")].concat(m.shotsFaced && m.shotsFaced.length ? (function (t) { return [fmt2(t.xg), fmt2(t.xgot), fmt2(t.ga)]; })(xsTot(m.shotsFaced)) : ["", "", ""]);
+              m.scoreFor == null ? "" : m.scoreFor, m.scoreAgainst == null ? "" : m.scoreAgainst, r ? RES_TXT[r] : "", m.rating == null ? "" : m.rating, fmt(autoRating(m), 1), m.focus, m.goalTypes.map(function (g) { return GT_LABEL[g]; }).join(" + ")].concat(m.shotsFaced && m.shotsFaced.length ? (function (t) { var e = expSv([m]).exp; return [fmt2(t.xg), fmt2(t.xgot), fmt2(t.ga), e == null ? "" : fmt(e, 1)]; })(xsTot(m.shotsFaced)) : ["", "", "", ""]);
     });
     return "﻿" + [head].concat(rows).map(function (r) { return r.map(csvCell).join(";"); }).join("\r\n");
   }
-  function onExport() {
-    var el = $("exportMsg");
-    el.className = "msg"; el.textContent = "";
-    if (!downloads || !matches.length) return;
-    downloads.save({ filename: "carnet-de-gardien.csv", data: buildCsv() }).then(function () {
-      el.className = "msg ok"; el.textContent = "Export enregistré.";
-    }).catch(function (e) {
-      if (e && e.code === "declined") return;
-      el.className = "msg err"; el.textContent = "L'export n'a pas pu être enregistré ici.";
+  /* Une ligne par frappe subie, avec tout ce qui a été saisi et son xG / xGOT */
+  function buildShotsCsv(list) {
+    var head = ["Date", "Adversaire", "Compétition", "N° frappe", "Issue", "Situation", "Surface", "Dernière passe", "Défenseurs", "Face-à-face",
+      "Distance (m)", "Position latérale (m)", "Distance à la ligne (m)", "Cage : latéral (m)", "Cage : hauteur (m)", "Puissance", "Déviée", "Masquée", "Rebond devant toi",
+      "Ta position", "Ton placement : latéral (m)", "Ton placement : avancée (m)", "Écart à la bissectrice (m)", "Ballon après l'arrêt", "Geste", "xG", "xGOT"];
+    var rows = [];
+    (list || matches).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (m) {
+      (m.shotsFaced || []).forEach(function (sh, i) {
+        var k = xsKeeper(sh, sh.g), yn = function (b) { return b ? "oui" : ""; }, lab = function (key, v) { return v && v !== "?" ? xsLabel(key, v) : ""; };
+        rows.push([m.date, m.opponent, compLabel(m.comp), i + 1, xsLabel("out", sh.out), xsLabel("sit", sh.sit), lab("body", sh.body), lab("ast", sh.ast), sh.def == null ? "" : sh.def, yn(sh.ovo),
+          fmt(xsGeo(sh).d, 1), fmt(sh.px - 34, 1), fmt(sh.py, 1), sh.g ? fmt(sh.g.x, 2) : "", sh.g ? fmt(sh.g.y, 2) : "", lab("pow", sh.pow), yn(sh.defl), yn(sh.screen), yn(sh.reb),
+          lab("gkpos", sh.gkpos), sh.kx == null ? "" : fmt(sh.kx, 1), sh.kd == null ? "" : fmt(sh.kd, 1), k ? fmt(Math.abs(k.dev), 1) : "",
+          sh.out === "saved" ? lab("save", sh.save) : "", sh.out === "saved" ? lab("move", sh.move) : "", fmt2(xsXg(sh)), fmt2(xsXgot(sh))]);
+      });
     });
+    return { csv: "\uFEFF" + [head].concat(rows).map(function (r) { return r.map(csvCell).join(";"); }).join("\r\n"), n: rows.length };
   }
+  var expWhat = "matches", expScope = "sel";
+  function expList() { return expScope === "all" ? matches : filtered(); }
+  function expBuild() {
+    var list = expList();
+    if (expWhat === "shots") { var b = buildShotsCsv(list); return { csv: b.csv, n: b.n, unit: "frappe" }; }
+    return { csv: buildCsv(list), n: list.length, unit: "match" };
+  }
+  function expName() { return "carnet-de-gardien-" + (expWhat === "shots" ? "frappes" : "matchs") + "-" + localISO(new Date()) + ".csv"; }
+  function expInfo() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-expw]"), function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-expw") === expWhat)); });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-exps]"), function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-exps") === expScope)); });
+    var list = expList(), n = expWhat === "shots" ? list.reduce(function (t, m) { return t + (m.shotsFaced || []).length; }, 0) : list.length;
+    $("expInfo").textContent = n ? (expWhat === "shots" ? pl(n, "frappe subie", "frappes subies") + " dans " + pl(list.length, "match", "matchs") : pl(n, "match", "matchs")) + " à exporter."
+      : (expWhat === "shots" ? "Aucune frappe subie saisie dans ces matchs." : "Aucun match dans cette sélection.");
+    $("btnExport").disabled = !n; $("btnExpCopy").disabled = !n;
+    var canShare = false;
+    try { canShare = !!(navigator.canShare && typeof File === "function" && navigator.canShare({ files: [new File(["x"], "test.csv", { type: "text/csv" })] })); } catch (e) {}
+    $("btnExpShare").hidden = !canShare || !n;
+  }
+  function expMsg(t, kind) { var el = $("exportMsg"); el.textContent = t || ""; el.className = "msg" + (kind ? " " + kind : ""); }
+  function expShowText(csv, why) { var ta = $("expTxt"); ta.value = csv; ta.hidden = false; expMsg(why + " Copie le texte ci-dessous et colle-le dans un tableur.", ""); }
+  function onExport() {
+    var b = expBuild();
+    if (!b.n) return;
+    $("expTxt").hidden = true;
+    var done = function () { expMsg(pl(b.n, b.unit === "frappe" ? "frappe exportée" : "match exporté", b.unit === "frappe" ? "frappes exportées" : "matchs exportés") + " dans « " + expName() + " ».", "ok"); };
+    if (downloads) {
+      downloads.save({ filename: expName(), data: b.csv }).then(done).catch(function (e) { if (e && e.code === "declined") return; expShowText(b.csv, "Le fichier n'a pas pu être enregistré ici."); });
+      return;
+    }
+    try {
+      var url = URL.createObjectURL(new Blob([b.csv], { type: "text/csv;charset=utf-8" }));
+      var a = document.createElement("a"); a.href = url; a.download = expName(); document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+      expMsg("Fichier « " + expName() + " » téléchargé (dossier Téléchargements). S'il n'apparaît pas, utilise « Copier le texte ».", "ok");
+    } catch (e) { expShowText(b.csv, "Le téléchargement n'est pas possible ici."); }
+  }
+  function onExpShare() {
+    var b = expBuild();
+    try {
+      var f = new File([b.csv], expName(), { type: "text/csv" });
+      navigator.share({ files: [f], title: "Carnet de gardien" }).then(function () { expMsg("Fichier partagé.", "ok"); }).catch(function (e) { if (e && e.name === "AbortError") return; expShowText(b.csv, "Le partage n'a pas fonctionné."); });
+    } catch (e) { expShowText(b.csv, "Le partage n'est pas possible ici."); }
+  }
+  function onExpCopy() {
+    var b = expBuild();
+    try { navigator.clipboard.writeText(b.csv).then(function () { expMsg("Texte copié : colle-le dans une feuille de calcul.", "ok"); }, function () { expShowText(b.csv, "Copie automatique refusée."); }); }
+    catch (e) { expShowText(b.csv, "Copie automatique refusée."); }
+  }
+  $("exportBar").addEventListener("click", function (e) {
+    var w = e.target.closest("[data-expw]"), sc = e.target.closest("[data-exps]");
+    if (w) { expWhat = w.getAttribute("data-expw"); expInfo(); $("expTxt").hidden = true; expMsg(""); }
+    if (sc) { expScope = sc.getAttribute("data-exps"); expInfo(); $("expTxt").hidden = true; expMsg(""); }
+  });
+  $("btnExpShare").addEventListener("click", onExpShare);
+  $("btnExpCopy").addEventListener("click", onExpCopy);
 
   /* ---------- Sauvegarde complète (JSON) et restauration ---------- */
   var LS_BACKUP = "carnet-gardien-derniere-sauvegarde";
